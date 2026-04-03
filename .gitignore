@@ -46,7 +46,7 @@ Thumbs.db
 # -----------------------------
 # Existing legacy root app artifacts (do not share)
 # -----------------------------
-src/
-public/
+/src/
+/public/
 .next/
 package-lock.json
