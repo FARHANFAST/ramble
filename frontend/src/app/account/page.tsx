@@ -22,15 +22,15 @@ export default function AccountPage() {
       primaryAction={{ label: "Open stress test", href: "/stress-test" }}
     >
       <section className="grid gap-6 lg:grid-cols-[0.98fr_1.02fr]">
-        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
+        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]">
           <p className="text-sm font-semibold uppercase tracking-[0.22em] text-amber-700">
             Current state
           </p>
-          <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white p-5">
-            <p className="text-lg font-semibold text-slate-950">
+          <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-slate-950/50">
+            <p className="text-lg font-semibold text-slate-950 dark:text-white">
               {isLoading ? "Loading account..." : user ? user.name : "Guest session"}
             </p>
-            <p className="mt-3 text-sm leading-7 text-slate-600">
+            <p className="mt-3 text-sm leading-7 text-slate-600 dark:text-slate-300">
               {user
                 ? `Signed in as ${user.email}. Your account can now be used for saved trips, identity, and future community posting.`
                 : "The app remains public-first for MVP speed, but real user messaging and persistent data should not go live without authentication."}
@@ -40,7 +40,7 @@ export default function AccountPage() {
                 <button
                   type="button"
                   onClick={signOut}
-                  className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                  className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100 dark:hover:bg-slate-950/60"
                 >
                   Log out
                 </button>
@@ -54,7 +54,7 @@ export default function AccountPage() {
                   </a>
                   <a
                     href="/sign-up"
-                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                    className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100 dark:hover:bg-slate-950/60"
                   >
                     Create account
                   </a>
@@ -64,14 +64,17 @@ export default function AccountPage() {
           </div>
         </div>
 
-        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
-          <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800">
+        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-6 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]">
+          <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800 dark:text-cyan-100">
             Why auth matters
           </p>
           <div className="mt-4 space-y-3">
             {accountItems.map((item) => (
-              <div key={item} className="rounded-[1.4rem] border border-slate-200 bg-white px-4 py-3">
-                <p className="text-sm text-slate-600">{item}</p>
+              <div
+                key={item}
+                className="rounded-[1.4rem] border border-slate-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-slate-950/50"
+              >
+                <p className="text-sm text-slate-600 dark:text-slate-300">{item}</p>
               </div>
             ))}
           </div>

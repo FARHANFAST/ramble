@@ -49,9 +49,15 @@ async function getCommunityMessagesCollection() {
   return db.collection("communityMessages");
 }
 
+async function getTripsCollection() {
+  const db = await getDatabase();
+  return db.collection("trips");
+}
+
 module.exports = {
   getDatabase,
   getUsersCollection,
   getCommunityThreadsCollection,
   getCommunityMessagesCollection,
+  getTripsCollection,
 };

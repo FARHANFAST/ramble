@@ -1,3 +1,7 @@
+const { withTtlCache } = require("./ttl-cache");
+
+const WEATHER_SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1000;
+
 const WEATHER_API_BASE_URL = "https://api.weatherapi.com/v1/forecast.json";
 const WEATHER_API_DOCS_URL = "https://www.weatherapi.com/docs/";
 const FREE_FORECAST_DAYS = 3;
@@ -439,7 +443,7 @@ async function fetchWeatherSnapshot(region, travelDate) {
   throw new Error("Destination is required for weather lookup.");
 }
 
-async function fetchWeatherSnapshotForDestination({
+async function fetchWeatherSnapshotForDestinationUncached({
   destination,
   region,
   travelDate,
@@ -554,6 +558,26 @@ async function fetchWeatherSnapshotForDestination({
     ...snapshot,
     risk: assessWeatherRisk(snapshot),
   };
+}
+
+async function fetchWeatherSnapshotForDestination(args) {
+  const { destination, region, travelDate, selectedDestination } = args;
+  const requestedDate = normalizeTravelDate(travelDate);
+  const lat =
+    selectedDestination && typeof selectedDestination.latitude === "number"
+      ? selectedDestination.latitude
+      : "na";
+  const lon =
+    selectedDestination && typeof selectedDestination.longitude === "number"
+      ? selectedDestination.longitude
+      : "na";
+  const destKey = String(destination || "").slice(0, 96);
+  const regionKey = String(region || "").slice(0, 48);
+  const cacheKey = `weather:${requestedDate}:${lat}:${lon}:${destKey}:${regionKey}`;
+
+  return withTtlCache(cacheKey, WEATHER_SNAPSHOT_CACHE_TTL_MS, () =>
+    fetchWeatherSnapshotForDestinationUncached(args),
+  );
 }
 
 async function searchPakistanDestinations(query, region) {

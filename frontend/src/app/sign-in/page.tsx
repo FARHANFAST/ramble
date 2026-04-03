@@ -31,62 +31,64 @@ export default function SignInPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(103,232,249,0.18),_transparent_26%),radial-gradient(circle_at_top_right,_rgba(251,191,36,0.20),_transparent_20%),linear-gradient(180deg,_#f5fbff_0%,_#ecf5ff_48%,_#f7fbff_100%)] px-6 py-8 text-slate-900 sm:px-8">
+    <main className="min-h-screen px-6 py-8 text-slate-900 dark:text-slate-100 sm:px-8">
       <div className="mx-auto grid min-h-[calc(100vh-4rem)] max-w-6xl items-center gap-8 lg:grid-cols-[0.95fr_1.05fr]">
-        <div className="rounded-[2rem] border border-white/80 bg-white/80 p-8 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur-xl">
+        <div className="rounded-[2rem] border border-white/80 bg-white/80 p-8 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.06]">
           <a href="/" className="inline-flex items-center gap-3">
-            <div className="relative h-12 w-12 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            <div className="relative h-12 w-12 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-white/10 dark:bg-slate-950/40">
               <Image src="/ramble-logo.png" alt="Ramble logo" fill className="object-cover" priority />
             </div>
             <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-sky-900">
+              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-sky-900 dark:text-cyan-100">
                 Ramble
               </p>
-              <p className="text-xs text-slate-500">Sign in to your workspace</p>
+              <p className="text-xs text-slate-500 dark:text-slate-300">Sign in to your workspace</p>
             </div>
           </a>
 
           <div className="mt-10">
-            <p className="text-sm font-semibold uppercase tracking-[0.22em] text-sky-800">
+            <p className="text-sm font-semibold uppercase tracking-[0.22em] text-sky-800 dark:text-cyan-100">
               Welcome back
             </p>
-            <h1 className="mt-2 text-4xl font-semibold tracking-tight text-slate-950">
+            <h1 className="mt-2 text-4xl font-semibold tracking-tight text-slate-950 dark:text-white">
               Sign in to continue
             </h1>
-            <p className="mt-3 max-w-lg text-sm leading-7 text-slate-600">
+            <p className="mt-3 max-w-lg text-sm leading-7 text-slate-600 dark:text-slate-300">
               Access your account, saved trips, traveler identity, and community features from one clean workspace.
             </p>
           </div>
         </div>
 
-        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-8 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur-xl">
+        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-8 shadow-[0_24px_80px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.06]">
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">Email</label>
+              <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">Email</label>
               <input
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 dark:border-white/10 dark:bg-slate-950/40 dark:text-slate-100 dark:placeholder:text-slate-400"
                 placeholder="you@example.com"
                 required
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-700">Password</label>
+              <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
+                Password
+              </label>
               <input
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 dark:border-white/10 dark:bg-slate-950/40 dark:text-slate-100 dark:placeholder:text-slate-400"
                 placeholder="Enter your password"
                 required
               />
             </div>
 
             {error ? (
-              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900 dark:border-rose-400/30 dark:bg-rose-500/10 dark:text-rose-100">
                 {error}
               </div>
             ) : null}
@@ -100,9 +102,9 @@ export default function SignInPage() {
             </button>
           </form>
 
-          <p className="mt-6 text-sm text-slate-600">
+          <p className="mt-6 text-sm text-slate-600 dark:text-slate-300">
             Don&apos;t have an account?{" "}
-            <a href="/sign-up" className="font-semibold text-sky-900">
+            <a href="/sign-up" className="font-semibold text-sky-900 dark:text-cyan-100">
               Create one
             </a>
           </p>

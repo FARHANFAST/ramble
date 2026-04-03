@@ -1,6 +1,29 @@
 const crypto = require("crypto");
 const { getUsersCollection } = require("./db");
-const AUTH_SECRET = process.env.AUTH_SECRET || "ramble-dev-auth-secret";
+
+const DEFAULT_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getAuthSecret() {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || String(secret).trim().length < 16) {
+    throw new Error(
+      "AUTH_SECRET must be set in the environment to a string at least 16 characters long.",
+    );
+  }
+  return secret;
+}
+
+function getTokenTtlMs() {
+  const raw = process.env.AUTH_TOKEN_TTL_MS;
+  if (raw === undefined || raw === "") {
+    return DEFAULT_TOKEN_TTL_MS;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 60_000) {
+    return DEFAULT_TOKEN_TTL_MS;
+  }
+  return n;
+}
 
 function normalizeEmail(email) {
   return String(email || "").trim().toLowerCase();
@@ -29,15 +52,19 @@ function verifyPassword(password, storedHash) {
 }
 
 function createToken(user) {
+  const secret = getAuthSecret();
+  const ttlMs = getTokenTtlMs();
+  const now = Date.now();
   const payload = {
     id: user.id,
     email: user.email,
     name: user.name,
-    issuedAt: Date.now(),
+    issuedAt: now,
+    exp: now + ttlMs,
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const signature = crypto
-    .createHmac("sha256", AUTH_SECRET)
+    .createHmac("sha256", secret)
     .update(encodedPayload)
     .digest("base64url");
 
@@ -45,6 +72,13 @@ function createToken(user) {
 }
 
 function verifyToken(token) {
+  let secret;
+  try {
+    secret = getAuthSecret();
+  } catch {
+    return null;
+  }
+
   const [encodedPayload, signature] = String(token || "").split(".");
 
   if (!encodedPayload || !signature) {
@@ -52,7 +86,7 @@ function verifyToken(token) {
   }
 
   const expectedSignature = crypto
-    .createHmac("sha256", AUTH_SECRET)
+    .createHmac("sha256", secret)
     .update(encodedPayload)
     .digest("base64url");
 
@@ -68,7 +102,13 @@ function verifyToken(token) {
   }
 
   try {
-    return JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8"),
+    );
+    if (typeof payload.exp !== "number" || Date.now() >= payload.exp) {
+      return null;
+    }
+    return payload;
   } catch {
     return null;
   }

@@ -3,77 +3,16 @@ const {
   getHourlyWeatherForTime,
 } = require("./weather");
 const { fetchRoutePreview } = require("./route");
-
-function createReceipt(title, sourceType, detail, url) {
-  return {
-    title,
-    sourceType,
-    detail,
-    url,
-  };
-}
-
-function normalizeTime(line) {
-  const match = line.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
-
-  if (!match) {
-    return null;
-  }
-
-  let hours = Number(match[1]);
-  const minutes = Number(match[2] || "0");
-  const meridiem = match[3].toLowerCase();
-
-  if (meridiem === "pm" && hours !== 12) {
-    hours += 12;
-  }
-
-  if (meridiem === "am" && hours === 12) {
-    hours = 0;
-  }
-
-  return {
-    label: `${match[1]}:${String(minutes).padStart(2, "0")} ${meridiem.toUpperCase()}`,
-    hour: hours,
-    minutes,
-  };
-}
-
-function parseItineraryItems(itinerary) {
-  return itinerary
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, index) => ({
-      id: `item-${index + 1}`,
-      raw: line,
-      time: normalizeTime(line),
-      normalized: line.toLowerCase(),
-    }));
-}
-
-function inferConstraints(itinerary, itineraryItems) {
-  const normalized = itinerary.toLowerCase();
-
-  return {
-    weatherExposure:
-      /hike|trek|trail|mountain|meadows|viewpoint|jeep|road trip|pass/.test(
-        normalized,
-      ),
-    lateTravel:
-      /night|late/.test(normalized) ||
-      itineraryItems.some((item) => item.time && item.time.hour >= 20),
-    closureRisk: /pass|meadows|bridge|road|valley|jeep/.test(normalized),
-    indoorFallback:
-      /cafe|museum|hotel|market|fort|restaurant|guest house/.test(normalized),
-  };
-}
-
-function isTravelSegment(item) {
-  return /depart|drive|road|route|transfer|jeep|bus|car|bridge|pass|track|trail|hike|walk/.test(
-    item.normalized,
-  );
-}
+const { searchHotels } = require("./stays");
+const {
+  createReceipt,
+  fetchCommunityEvidence,
+} = require("./analysis-community-evidence");
+const {
+  parseItineraryItems,
+  inferConstraints,
+  isTravelSegment,
+} = require("./analysis-itinerary");
 
 function buildRouteRisk(routePreview, weatherSnapshot, itineraryItems) {
   if (!routePreview) {
@@ -183,6 +122,15 @@ function buildItemAnalysis(items, payload, weatherSnapshot, routeRisk) {
       actions.push("Consider a rest buffer after this segment to reduce fatigue.");
     }
 
+    if (
+      payload.priorities?.includes("budget") &&
+      /jeep|transfer|private|taxi|flight|charter/.test(item.normalized)
+    ) {
+      actions.push(
+        "Budget mode: validate pricing and availability for this paid segment before locking the day.",
+      );
+    }
+
     if (status === "safe") {
       reasons.push(
         "This segment appears operationally stable based on the current structured checks.",
@@ -217,6 +165,9 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
   );
 
   if (constraints.weatherExposure && outdoorRisk) {
+    // Evidence for weather exposure is primarily WeatherAPI, but we can also
+    // enrich it with destination-specific traveler signals.
+    const weatherReceipt = payload?.communityEvidence?.weather || null;
     conflicts.push({
       id: "weather-risk",
       severity: weatherSnapshot?.risk?.level === "high" ? "high" : "medium",
@@ -231,14 +182,15 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
         "Live WeatherAPI forecast",
         "official bulletin",
         weatherSnapshot
-          ? `Forecast for ${weatherSnapshot.locationLabel} on ${weatherSnapshot.date}: ${weatherSnapshot.conditionLabel}, ${weatherSnapshot.temperatureMin ?? "-"} to ${weatherSnapshot.temperatureMax ?? "-"}°C, wind up to ${weatherSnapshot.windSpeedMax ?? "-"} km/h.`
-          : "Heavy rain and low-visibility checks should be verified before committing to exposed segments.",
-        weatherSnapshot?.sourceUrl || "https://www.weatherapi.com/docs/",
+          ? `Forecast for ${weatherSnapshot.locationLabel} on ${weatherSnapshot.date}: ${weatherSnapshot.conditionLabel}, ${weatherSnapshot.temperatureMin ?? "-"} to ${weatherSnapshot.temperatureMax ?? "-"}°C, wind up to ${weatherSnapshot.windSpeedMax ?? "-"} km/h.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`
+          : `Heavy rain and low-visibility checks should be verified before committing to exposed segments.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`,
+        weatherReceipt?.url || weatherSnapshot?.sourceUrl || "https://www.weatherapi.com/docs/",
       ),
     });
   }
 
   if (constraints.lateTravel && lateRisk) {
+    const timingReceipt = payload?.communityEvidence?.general || null;
     conflicts.push({
       id: "late-window",
       severity: "medium",
@@ -246,15 +198,16 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
       summary: `${lateRisk.timeLabel} introduces a weak fallback window because this movement happens late in the day.`,
       impact: `If "${lateRisk.line}" slips further, the user may lose transport, visibility, or backup choices.`,
       receipt: createReceipt(
-        "Timing feasibility rule",
-        "internal rule",
+        "Timing feasibility rule (MVP heuristic)",
+        "analysis:timing",
         "Ramble flags late routing in geo-fenced mountain scenarios as a trust and contingency issue.",
-        "https://www.timeanddate.com/",
+        timingReceipt?.url || "/stress-test",
       ),
     });
   }
 
   if (constraints.closureRisk && routeFragilityItem) {
+    const roadsReceipt = payload?.communityEvidence?.roads || payload?.communityEvidence?.general || null;
     conflicts.push({
       id: "route-fragility",
       severity: "medium",
@@ -262,16 +215,17 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
       summary: `${routeFragilityItem.timeLabel} depends on a route leg that should be revalidated close to departure.`,
       impact: `If "${routeFragilityItem.line}" fails, later itinerary items can collapse in sequence.`,
       receipt: createReceipt(
-        "Local closure chatter",
-        "community signal",
-        "Hyper-local routing often requires a same-day cross-check against recent local updates.",
-        "https://www.reddit.com/r/travel/",
+        roadsReceipt?.title || "Closure-prone checkpoint risk",
+        roadsReceipt?.sourceType || "analysis:route-fragility",
+        roadsReceipt?.detail || "Hyper-local routing requires same-day cross-check against recent local updates.",
+        roadsReceipt?.url || "/community",
       ),
     });
   }
 
   if (routeRisk?.riskyTravelWindows?.length) {
     const firstRouteWindow = routeRisk.riskyTravelWindows[0];
+    const weatherReceipt = payload?.communityEvidence?.weather || null;
     conflicts.push({
       id: "route-weather-window",
       severity: "high",
@@ -284,14 +238,15 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
         "Route-time weather overlap",
         "combined signal",
         firstRouteWindow.hourlyWeather
-          ? `At ${firstRouteWindow.item.time.label}, forecast shows ${firstRouteWindow.hourlyWeather.conditionLabel} with ${firstRouteWindow.chanceOfRain}% rain chance${firstRouteWindow.chanceOfSnow ? ` and ${firstRouteWindow.chanceOfSnow}% snow chance` : ""}.`
-          : "Travel timing overlaps the highest weather exposure window currently visible in the route plan.",
-        weatherSnapshot?.sourceUrl || "https://www.weatherapi.com/docs/",
+          ? `At ${firstRouteWindow.item.time.label}, forecast shows ${firstRouteWindow.hourlyWeather.conditionLabel} with ${firstRouteWindow.chanceOfRain}% rain chance${firstRouteWindow.chanceOfSnow ? ` and ${firstRouteWindow.chanceOfSnow}% snow chance` : ""}.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`
+          : `Travel timing overlaps the highest weather exposure window currently visible in the route plan.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`,
+        weatherSnapshot?.sourceUrl || weatherReceipt?.url || "https://www.weatherapi.com/docs/",
       ),
     });
   }
 
   if (conflicts.length === 0) {
+    const generalReceipt = payload?.communityEvidence?.general || null;
     conflicts.push({
       id: "uncertain-data",
       severity: "low",
@@ -302,14 +257,17 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
         "This is a low-confidence pass rather than a verified green light.",
       receipt: createReceipt(
         "Structured itinerary scan",
-        "analysis output",
-        "The current MVP uses itinerary text plus rule-based heuristics before live integrations are added.",
-        "https://nextjs.org/",
+        "analysis:confidence",
+        generalReceipt
+          ? `No strong stress signals detected. Traveler signal for this region is available: ${generalReceipt.detail}`
+          : "The current MVP uses itinerary text plus rule-based heuristics before deeper live integrations are added.",
+        generalReceipt?.url || "/community",
       ),
     });
   }
 
   if (payload.priorities?.includes("safety")) {
+    const safetyReceipt = payload?.communityEvidence?.safety || null;
     conflicts.unshift({
       id: "safety-buffer",
       severity: "high",
@@ -319,10 +277,10 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
       impact:
         "Potentially feasible segments may still be flagged until stronger evidence is available.",
       receipt: createReceipt(
-        "User preference override",
-        "user setting",
-        "Safety-priority mode raises the threshold for acceptable uncertainty.",
-        "https://developer.mozilla.org/",
+        safetyReceipt?.title || "Safety-first mode override",
+        safetyReceipt?.sourceType || "analysis:safety-first",
+        safetyReceipt?.detail || "Safety-priority mode raises the threshold for acceptable uncertainty.",
+        safetyReceipt?.url || "/stress-test",
       ),
     });
   }
@@ -330,7 +288,7 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
   return conflicts;
 }
 
-function buildPivot(payload, constraints, itemAnalysis, weatherSnapshot, routeRisk) {
+async function buildPivot(payload, constraints, itemAnalysis, weatherSnapshot, routeRisk) {
   const region = payload.region || "the selected region";
   const firstRiskyItem = itemAnalysis.find((item) => item.status === "risky");
 
@@ -344,19 +302,41 @@ function buildPivot(payload, constraints, itemAnalysis, weatherSnapshot, routeRi
         )
       : null;
 
+    const stayQuery = String(payload.destination || weatherSnapshot?.destination || region || "").trim();
+
+    // Only fetch stays when we intend to offer a fallback alternative.
+    let resolvedStayOptions = [];
+    if (stayQuery) {
+      try {
+        const hotels = await searchHotels(stayQuery);
+        resolvedStayOptions = Array.isArray(hotels) ? hotels.slice(0, 3) : [];
+      } catch {
+        resolvedStayOptions = [];
+      }
+    }
+
+    const pivotType = routeRisk.hasSaferAlternate ? "reroute" : "wait";
+    const primaryActions = [
+      routeRisk.hasSaferAlternate
+        ? "Switch to the alternate route before departure from the current stop."
+        : "Pause this movement and reassess the route when the severe window passes.",
+      "Keep the rest of the itinerary flexible until the travel segment is confirmed safe.",
+      "Recheck both route timing and weather before committing to exposed movement.",
+    ];
+
     return {
+      pivotType,
       title: `Rework the ${firstWindow.item.time.label} travel window`,
       summary: routeRisk.hasSaferAlternate
         ? `Severe weather overlaps "${firstWindow.item.line}". Ramble recommends switching to the currently available alternate route, which adds about ${alternateDelay} minutes but avoids the worst exposure window.`
         : `Severe weather overlaps "${firstWindow.item.line}". Ramble recommends holding movement and waiting for a safer window before continuing the route.`,
       confidence: "high",
-      actions: [
-        routeRisk.hasSaferAlternate
-          ? "Switch to the alternate route before departure from the current stop."
-          : "Pause this movement and reassess the route when the severe window passes.",
-        "Keep the rest of the itinerary flexible until the travel segment is confirmed safe.",
-        "Recheck both route timing and weather before committing to exposed movement.",
-      ],
+      primaryAction: primaryActions,
+      actions: primaryActions,
+      recommendedAlternatives: {
+        alternateRoute: routeRisk.hasSaferAlternate ? routeRisk.bestAlternate : null,
+        stayOptions: pivotType === "reroute" || pivotType === "wait" ? resolvedStayOptions : [],
+      },
       affiliatePrompt: routeRisk.hasSaferAlternate
         ? "View alternate route strategy"
         : "See nearby stay options",
@@ -364,34 +344,64 @@ function buildPivot(payload, constraints, itemAnalysis, weatherSnapshot, routeRi
   }
 
   if (constraints.weatherExposure && firstRiskyItem) {
+    const stayQuery = String(payload.destination || weatherSnapshot?.destination || region || "").trim();
+    let resolvedStayOptions = [];
+    if (stayQuery) {
+      try {
+        const hotels = await searchHotels(stayQuery);
+        resolvedStayOptions = Array.isArray(hotels) ? hotels.slice(0, 3) : [];
+      } catch {
+        resolvedStayOptions = [];
+      }
+    }
+
+    const primaryActions = [
+      `Prioritize ${firstRiskyItem.timeLabel} as the decision checkpoint before later items.`,
+      weatherSnapshot?.risk?.level === "high"
+        ? "Shift exposed movement to the earliest feasible window or replace it with a lower-exposure stop."
+        : "Shift exposed movement earlier in the day where possible.",
+      "Attach one indoor, rest, or market stop as a fallback option on the same corridor.",
+      "Re-check route status right before the previous transport segment ends.",
+    ];
+
+    const pivotType = "wait";
     return {
+      pivotType,
       title: `Rework ${firstRiskyItem.timeLabel} before the trip starts`,
       summary: weatherSnapshot
         ? `The most fragile point is "${firstRiskyItem.line}". For ${weatherSnapshot.date}, ${weatherSnapshot.locationLabel} is forecasted for ${weatherSnapshot.conditionLabel.toLowerCase()} with up to ${weatherSnapshot.precipitationProbabilityMax ?? 0}% precipitation probability, so Ramble recommends shifting exposed movement and attaching a safer fallback stop.`
         : `The most fragile point is "${firstRiskyItem.line}". Ramble recommends moving it earlier, confirming route conditions close to departure, and attaching one safer fallback stop within ${region}.`,
       confidence: weatherSnapshot?.risk?.level === "high" ? "high" : "medium",
-      actions: [
-        `Prioritize ${firstRiskyItem.timeLabel} as the decision checkpoint before later items.`,
-        weatherSnapshot?.risk?.level === "high"
-          ? "Shift exposed movement to the earliest feasible window or replace it with a lower-exposure stop."
-          : "Shift exposed movement earlier in the day where possible.",
-        "Attach one indoor, rest, or market stop as a fallback option on the same corridor.",
-        "Re-check route status right before the previous transport segment ends.",
-      ],
+      primaryAction: primaryActions,
+      actions: primaryActions,
       affiliatePrompt: "See alternate stay options",
+      recommendedAlternatives: {
+        alternateRoute: null,
+        stayOptions: resolvedStayOptions,
+      },
     };
   }
 
   return {
+    pivotType: "proceed",
     title: "Keep the plan, but verify one hour before departure",
     summary:
       "The itinerary looks broadly viable, but it should still be checked against same-day travel conditions before committing.",
     confidence: "low",
+    primaryAction: [
+      "Confirm transport timing one hour before departure.",
+      "Check the latest route and weather advisories.",
+      "Keep a nearby fallback stop ready in case local conditions change.",
+    ],
     actions: [
       "Confirm transport timing one hour before departure.",
       "Check the latest route and weather advisories.",
       "Keep a nearby fallback stop ready in case local conditions change.",
     ],
+    recommendedAlternatives: {
+      alternateRoute: null,
+      stayOptions: [],
+    },
     affiliatePrompt: "View flexible backup options",
   };
 }
@@ -420,6 +430,7 @@ async function analyzeItinerary(payload) {
   const itineraryItems = parseItineraryItems(itinerary);
   let weatherSnapshot = null;
   let routePreview = null;
+  let communityEvidence = {};
 
   if (
     !selectedOrigin ||
@@ -487,6 +498,16 @@ async function analyzeItinerary(payload) {
     };
   }
 
+  try {
+    communityEvidence = await fetchCommunityEvidence({
+      destination,
+      region,
+      priorities,
+    });
+  } catch (error) {
+    communityEvidence = {};
+  }
+
   const constraints = inferConstraints(itinerary, itineraryItems);
   const routeRisk = buildRouteRisk(routePreview, weatherSnapshot, itineraryItems);
   const itemAnalysis = buildItemAnalysis(
@@ -496,13 +517,13 @@ async function analyzeItinerary(payload) {
     routeRisk,
   );
   const conflicts = buildConflicts(
-    { ...payload, priorities },
+    { ...payload, priorities, communityEvidence },
     constraints,
     itemAnalysis,
     weatherSnapshot,
     routeRisk,
   );
-  const pivot = buildPivot(
+  const pivot = await buildPivot(
     { ...payload, priorities },
     constraints,
     itemAnalysis,
