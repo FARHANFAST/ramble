@@ -17,6 +17,7 @@ const {
   reverseGeocodePakistanLocation,
 } = require("./weather");
 const { fetchRoutePreview } = require("./route");
+const { generateItineraryPlan } = require("./itinerary-generate");
 
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
@@ -391,6 +392,30 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "POST" && req.url === "/itinerary/generate") {
+    const retryAfter = rateLimitExceeded(req, "itinerary-generate", 15);
+    if (retryAfter) {
+      sendJson(res, 429, {
+        error: "RATE_LIMITED",
+        message: "Too many itinerary generations. Try again shortly.",
+        retryAfterSec: retryAfter,
+      });
+      return;
+    }
+    try {
+      const payload = await readJsonBody(req);
+      const result = await generateItineraryPlan(payload);
+      sendJson(res, 200, result);
+      return;
+    } catch (error) {
+      sendJson(res, 400, {
+        error: "ITINERARY_GENERATE_FAILED",
+        message: error.message || "Unable to generate itinerary.",
+      });
+      return;
+    }
+  }
+
   if (req.method === "POST" && req.url === "/analyze") {
     const retryAfter = rateLimitExceeded(req, "analyze", 40);
     if (retryAfter) {
@@ -595,6 +620,7 @@ const server = http.createServer(async (req, res) => {
       "/community/threads",
       "/community/threads/:id/messages",
       "/stays/search?q=...",
+      "/itinerary/generate",
       "/analyze",
       "/trips/:tripId/confirm",
       "/trips/:tripId/feedback",

@@ -9,8 +9,12 @@ Ramble is a real-time travel pivot engine. It stress-tests itineraries against r
 
 ## Core APIs Used
 
-- **Weather**: [WeatherAPI](https://www.weatherapi.com/)  
-  Used for destination-specific forecast snapshots and hourly grounding.
+- **Weather**: [OpenWeatherMap](https://openweathermap.org/api) (5 day / 3 hour forecast)  
+  Used for destination-specific forecast snapshots, hourly grounding, and itinerary generation windows.
+- **Place names (itinerary generation)**: [OpenStreetMap](https://www.openstreetmap.org/) via the [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API)  
+  Fetches nearby viewpoints, attractions, museums, and food POIs around the **selected destination coordinates** (not hardcoded per session). Curated city lists in the repo still act as **fallback** when OSM returns nothing or the request fails. Data is cached in-memory for a few hours.
+- **Itinerary generation (optional)**: [OpenAI](https://platform.openai.com/) (`OPENAI_API_KEY`)  
+  Produces day-by-day drafts from destination + trip length + weather context. Without a key, Ramble uses a built-in template.
 - **Maps + Geocoding + Routing**: [Mapbox](https://www.mapbox.com/)  
   Used for map rendering, place search/geocoding, reverse geocoding, and route preview.
 - **Hotel fallback search**: [OpenStreetMap Nominatim](https://nominatim.org/) (fallback only)  
@@ -46,7 +50,8 @@ Ramble is a real-time travel pivot engine. It stress-tests itineraries against r
 ### `backend/.env`
 
 ```bash
-WEATHERAPI_API_KEY=your_weatherapi_key_here
+OPENWEATHERMAP_API_KEY=your_openweathermap_api_key_here
+OPENAI_API_KEY=
 MAPBOX_ACCESS_TOKEN=your_mapbox_token_here
 MONGODB_URI=your_mongodb_atlas_connection_string
 MONGODB_DB_NAME=RambleDb

@@ -46,6 +46,10 @@ export default function StressTestPage() {
   );
   const [transportMode, setTransportMode] = useState("Mixed itinerary");
   const [itinerary, setItinerary] = useState(sampleItinerary);
+  const [itineraryMode, setItineraryMode] = useState<"paste" | "generate">("generate");
+  const [tripDays, setTripDays] = useState(3);
+  const [isGeneratingItinerary, setIsGeneratingItinerary] = useState(false);
+  const [generationNote, setGenerationNote] = useState<string | null>(null);
   const [priorities, setPriorities] = useState<string[]>([
     "safety",
     "weather",
@@ -235,12 +239,59 @@ export default function StressTestPage() {
     }
   }
 
+  async function handleGenerateItinerary() {
+    setIsGeneratingItinerary(true);
+    setGenerationNote(null);
+    setError(null);
+    try {
+      if (!selectedDestination) {
+        throw new Error(
+          "Select an exact destination from the search before generating an itinerary.",
+        );
+      }
+
+      const response = await fetch(`${apiBaseUrl}/itinerary/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          destination,
+          region: "All Pakistan",
+          selectedDestination,
+          tripDays,
+          travelStartDate: travelDate,
+          travelDate,
+          transportMode,
+          priorities,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to generate itinerary.");
+      }
+      setItinerary(String(data.itinerary || ""));
+      setGenerationNote(
+        [data.generationNotes, data.source === "openai" ? "Source: OpenAI" : "Source: built-in template"]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    } catch (genError) {
+      setError(
+        genError instanceof Error ? genError.message : "Unable to generate itinerary.",
+      );
+    } finally {
+      setIsGeneratingItinerary(false);
+    }
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsLoading(true);
     setError(null);
 
     try {
+      if (!itinerary.trim()) {
+        throw new Error("Paste an itinerary or generate a draft before running the stress test.");
+      }
       if (!selectedOrigin) {
         throw new Error(
           "Select an exact route origin from the dropdown before running the stress test.",
@@ -411,6 +462,7 @@ export default function StressTestPage() {
                     setTravelDate(new Date().toISOString().slice(0, 10));
                     setTransportMode("Mixed itinerary");
                     setItinerary(sampleItinerary);
+                    setItineraryMode("paste");
                     setPriorities(["safety", "weather"]);
                   }}
                   className="rounded-full border border-cyan-200 bg-cyan-50 px-4 py-2 text-sm font-medium text-cyan-900 transition hover:bg-cyan-100"
@@ -618,18 +670,85 @@ export default function StressTestPage() {
                   </label>
                 </div>
 
+                <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50/80 p-4 dark:border-white/10 dark:bg-slate-950/40">
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                    Itinerary source
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-400">
+                    Generate a time-stamped draft using destination, trip length, travel date, transport
+                    mode, priorities, and live forecast windows (OpenWeatherMap). Edit the text
+                    before running analysis. Opening hours in drafts are typical ranges—verify locally.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setItineraryMode("generate")}
+                      className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
+                        itineraryMode === "generate"
+                          ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-200"
+                      }`}
+                    >
+                      AI / template draft
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setItineraryMode("paste")}
+                      className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
+                        itineraryMode === "paste"
+                          ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-200"
+                      }`}
+                    >
+                      Paste only
+                    </button>
+                  </div>
+                  {itineraryMode === "generate" ? (
+                    <div className="mt-4 flex flex-wrap items-end gap-3">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Trip length (days)
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={14}
+                          value={tripDays}
+                          onChange={(event) =>
+                            setTripDays(
+                              Math.min(14, Math.max(1, Number(event.target.value) || 1)),
+                            )
+                          }
+                          className="w-24 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isGeneratingItinerary}
+                        onClick={() => void handleGenerateItinerary()}
+                        className="rounded-full bg-sky-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-cyan-600 dark:hover:bg-cyan-500"
+                      >
+                        {isGeneratingItinerary ? "Generating…" : "Generate draft itinerary"}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
                 <label className="block">
                   <span className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
-                    Paste itinerary
+                    {itineraryMode === "generate" ? "Itinerary (generated or edit by hand)" : "Paste itinerary"}
                   </span>
                   <textarea
                     value={itinerary}
                     onChange={(event) => setItinerary(event.target.value)}
                     rows={9}
                     className="w-full rounded-[1.5rem] border border-slate-200 bg-[linear-gradient(180deg,_rgba(255,255,255,1),_rgba(248,250,252,0.94))] px-4 py-4 text-sm leading-7 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 dark:border-white/10 dark:bg-slate-950/40 dark:text-slate-100 dark:placeholder:text-slate-400"
-                    placeholder="8:00 AM - Depart from hotel..."
+                    placeholder="8:00 AM - Depart from hotel… (or click Generate draft itinerary)"
                   />
                 </label>
+                {generationNote ? (
+                  <p className="text-xs leading-5 text-slate-600 dark:text-slate-400">{generationNote}</p>
+                ) : null}
 
                 <div>
                   <p className="mb-3 text-sm font-medium text-slate-700 dark:text-slate-200">
@@ -692,7 +811,7 @@ export default function StressTestPage() {
                   Input
                 </p>
                 <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  Paste a rough itinerary instead of building a full trip from scratch.
+                  Generate a draft from destination + days + weather, or paste your own lines.
                 </p>
               </div>
               <div className="rounded-[1.75rem] border border-white/80 bg-white/80 p-5 dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.66),rgba(2,6,23,0.44))]">

@@ -165,7 +165,7 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
   );
 
   if (constraints.weatherExposure && outdoorRisk) {
-    // Evidence for weather exposure is primarily WeatherAPI, but we can also
+    // Evidence for weather exposure is primarily OpenWeatherMap, but we can also
     // enrich it with destination-specific traveler signals.
     const weatherReceipt = payload?.communityEvidence?.weather || null;
     conflicts.push({
@@ -179,12 +179,12 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
         ? `Ramble recommends revisiting "${outdoorRisk.line}" because forecasted precipitation and wind can break the exposed segment.`
         : `Ramble recommends revisiting "${outdoorRisk.line}" before the user commits to the exposed segment.`,
       receipt: createReceipt(
-        "Live WeatherAPI forecast",
+        "Live OpenWeatherMap forecast",
         "official bulletin",
         weatherSnapshot
           ? `Forecast for ${weatherSnapshot.locationLabel} on ${weatherSnapshot.date}: ${weatherSnapshot.conditionLabel}, ${weatherSnapshot.temperatureMin ?? "-"} to ${weatherSnapshot.temperatureMax ?? "-"}°C, wind up to ${weatherSnapshot.windSpeedMax ?? "-"} km/h.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`
           : `Heavy rain and low-visibility checks should be verified before committing to exposed segments.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`,
-        weatherReceipt?.url || weatherSnapshot?.sourceUrl || "https://www.weatherapi.com/docs/",
+        weatherReceipt?.url || weatherSnapshot?.sourceUrl || "https://openweathermap.org/api",
       ),
     });
   }
@@ -240,7 +240,7 @@ function buildConflicts(payload, constraints, itemAnalysis, weatherSnapshot, rou
         firstRouteWindow.hourlyWeather
           ? `At ${firstRouteWindow.item.time.label}, forecast shows ${firstRouteWindow.hourlyWeather.conditionLabel} with ${firstRouteWindow.chanceOfRain}% rain chance${firstRouteWindow.chanceOfSnow ? ` and ${firstRouteWindow.chanceOfSnow}% snow chance` : ""}.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`
           : `Travel timing overlaps the highest weather exposure window currently visible in the route plan.${weatherReceipt ? ` Traveler signal: ${weatherReceipt.detail}` : ""}`,
-        weatherSnapshot?.sourceUrl || weatherReceipt?.url || "https://www.weatherapi.com/docs/",
+        weatherSnapshot?.sourceUrl || weatherReceipt?.url || "https://openweathermap.org/api",
       ),
     });
   }
@@ -470,20 +470,28 @@ async function analyzeItinerary(payload) {
       selectedDestination,
     });
   } catch (error) {
+    const rawMessage = error instanceof Error ? error.message : String(error || "");
+    const isAuthFailure = /401|invalid api key/i.test(rawMessage);
     weatherSnapshot = {
       destination,
       region,
       date: travelDate,
       requestedDate: travelDate,
       exactDateMatch: false,
-      dateNotice: "Extended forecast unavailable. Focusing on immediate 48-hour real-time pivots.",
+      dateNotice: isAuthFailure
+        ? null
+        : "Extended forecast unavailable. Focusing on immediate 48-hour real-time pivots.",
       availableDates: [],
       locationLabel: destination || region,
       risk: {
         level: "unknown",
-        summary: error.message || "Live weather could not be confirmed at analysis time.",
+        summary: isAuthFailure
+          ? "OpenWeatherMap returned 401 (invalid or inactive API key). Add OPENWEATHERMAP_API_KEY to backend/.env, confirm the key on openweathermap.org, wait until it activates (new keys can take up to a couple of hours), then restart the backend."
+          : rawMessage || "Live weather could not be confirmed at analysis time.",
       },
-      sourceUrl: "https://www.weatherapi.com/docs/",
+      sourceUrl: isAuthFailure
+        ? "https://openweathermap.org/faq#error401"
+        : "https://openweathermap.org/api",
       conditionLabel: "Unavailable",
       precipitationProbabilityMax: null,
       precipitationSum: null,
@@ -491,9 +499,9 @@ async function analyzeItinerary(payload) {
       windSpeedMax: null,
       temperatureMin: null,
       temperatureMax: null,
-      provider: "WeatherAPI",
+      provider: "OpenWeatherMap",
       planMode: "free-tier-safe",
-      forecastWindowDays: 3,
+      forecastWindowDays: 5,
       hourly: [],
     };
   }
