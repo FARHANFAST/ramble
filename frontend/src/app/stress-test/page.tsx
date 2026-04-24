@@ -48,6 +48,7 @@ export default function StressTestPage() {
   const [itinerary, setItinerary] = useState(sampleItinerary);
   const [itineraryMode, setItineraryMode] = useState<"paste" | "generate">("generate");
   const [tripDays, setTripDays] = useState(3);
+  const [roughDayPlan, setRoughDayPlan] = useState("");
   const [isGeneratingItinerary, setIsGeneratingItinerary] = useState(false);
   const [generationNote, setGenerationNote] = useState<string | null>(null);
   const [priorities, setPriorities] = useState<string[]>([
@@ -249,15 +250,23 @@ export default function StressTestPage() {
           "Select an exact destination from the search before generating an itinerary.",
         );
       }
+      if (!selectedOrigin) {
+        throw new Error(
+          "Select an exact current location from the search before generating an itinerary.",
+        );
+      }
 
       const response = await fetch(`${apiBaseUrl}/itinerary/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          origin,
+          selectedOrigin,
           destination,
           region: "All Pakistan",
           selectedDestination,
           tripDays,
+          roughDayPlan,
           travelStartDate: travelDate,
           travelDate,
           transportMode,
@@ -704,7 +713,23 @@ export default function StressTestPage() {
                     </button>
                   </div>
                   {itineraryMode === "generate" ? (
-                    <div className="mt-4 flex flex-wrap items-end gap-3">
+                    <div className="mt-4 space-y-3">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                          Optional rough day plan (engine will elaborate)
+                        </span>
+                        <textarea
+                          value={roughDayPlan}
+                          onChange={(event) => setRoughDayPlan(event.target.value)}
+                          rows={4}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-6 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100"
+                          placeholder={"Day 1 Islamabad to Naran\nDay 2 Naran to Babusar\nDay 3 Naran to Sharan Forest\nDay 4 Sharan to Siri Paye and then to Islamabad"}
+                        />
+                        <span className="mt-1 block text-[11px] text-slate-500 dark:text-slate-400">
+                          Give brief day routes. Ramble expands them into a timed, realistic draft.
+                        </span>
+                      </label>
+                      <div className="flex flex-wrap items-end gap-3">
                       <label className="block">
                         <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
                           Trip length (days)
@@ -730,6 +755,7 @@ export default function StressTestPage() {
                       >
                         {isGeneratingItinerary ? "Generating…" : "Generate draft itinerary"}
                       </button>
+                      </div>
                     </div>
                   ) : null}
                 </div>

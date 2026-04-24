@@ -78,12 +78,23 @@ out center tags 100;
  * @param {number} lon
  * @returns {Promise<{ viewpoints: string[], attractions: string[], dining: string[], source: string }>}
  */
-async function fetchNearbyPoisFromOverpassUncached(lat, lon) {
+async function fetchNearbyPoisFromOverpassUncached(lat, lon, options = {}) {
+  const radiusTourismMeters = Number(options.radiusTourismMeters);
+  const radiusFoodMeters = Number(options.radiusFoodMeters);
+  const rTourism =
+    Number.isFinite(radiusTourismMeters) && radiusTourismMeters > 0
+      ? Math.min(120_000, Math.max(2_000, Math.floor(radiusTourismMeters)))
+      : DEFAULT_RADIUS_TOURISM_M;
+  const rFood =
+    Number.isFinite(radiusFoodMeters) && radiusFoodMeters > 0
+      ? Math.min(35_000, Math.max(1_000, Math.floor(radiusFoodMeters)))
+      : DEFAULT_RADIUS_FOOD_M;
+
   const query = buildOverpassQuery(
     lat,
     lon,
-    DEFAULT_RADIUS_TOURISM_M,
-    DEFAULT_RADIUS_FOOD_M,
+    rTourism,
+    rFood,
   );
 
   const response = await fetch(OVERPASS_URL, {
@@ -159,13 +170,26 @@ async function fetchNearbyPoisFromOverpassUncached(lat, lon) {
 /**
  * Cached OSM POIs around the anchor destination coordinates.
  */
-async function fetchNearbyPois(lat, lon) {
+async function fetchNearbyPois(lat, lon, options = {}) {
+  const radiusTourismMeters = Number(options.radiusTourismMeters);
+  const radiusFoodMeters = Number(options.radiusFoodMeters);
+  const rTourism =
+    Number.isFinite(radiusTourismMeters) && radiusTourismMeters > 0
+      ? Math.min(120_000, Math.max(2_000, Math.floor(radiusTourismMeters)))
+      : DEFAULT_RADIUS_TOURISM_M;
+  const rFood =
+    Number.isFinite(radiusFoodMeters) && radiusFoodMeters > 0
+      ? Math.min(35_000, Math.max(1_000, Math.floor(radiusFoodMeters)))
+      : DEFAULT_RADIUS_FOOD_M;
   const keyLat = Number(lat).toFixed(3);
   const keyLon = Number(lon).toFixed(3);
-  const cacheKey = `pois:overpass:${keyLat}:${keyLon}`;
+  const cacheKey = `pois:overpass:${keyLat}:${keyLon}:rt${rTourism}:rf${rFood}`;
 
   return withTtlCache(cacheKey, POI_CACHE_TTL_MS, () =>
-    fetchNearbyPoisFromOverpassUncached(lat, lon),
+    fetchNearbyPoisFromOverpassUncached(lat, lon, {
+      radiusTourismMeters: rTourism,
+      radiusFoodMeters: rFood,
+    }),
   );
 }
 
