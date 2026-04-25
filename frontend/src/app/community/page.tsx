@@ -2,7 +2,8 @@
 
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 const rightRail = [
   {
@@ -72,10 +73,12 @@ function formatRelativeDate(value: string) {
   }).format(date);
 }
 
-export default function CommunityPage() {
+function CommunityPageInner() {
   const { user, token } = useAuth();
+  const searchParams = useSearchParams();
+  const threadIdFromQuery = searchParams.get("threadId");
   const [threads, setThreads] = useState<Thread[]>([]);
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(threadIdFromQuery);
   const [messages, setMessages] = useState<Message[]>([]);
   const [threadSearch, setThreadSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -132,14 +135,18 @@ export default function CommunityPage() {
   }, [threadSearch, category]);
 
   useEffect(() => {
-    if (!selectedThreadId && threads.length) {
+    if (!threadIdFromQuery && !selectedThreadId && threads.length) {
       setSelectedThreadId(threads[0].id);
     }
 
-    if (selectedThreadId && !threads.some((thread) => thread.id === selectedThreadId)) {
+    if (
+      !threadIdFromQuery &&
+      selectedThreadId &&
+      !threads.some((thread) => thread.id === selectedThreadId)
+    ) {
       setSelectedThreadId(threads[0]?.id || null);
     }
-  }, [threads, selectedThreadId]);
+  }, [threads, selectedThreadId, threadIdFromQuery]);
 
   useEffect(() => {
     if (!selectedThreadId) {
@@ -288,15 +295,15 @@ export default function CommunityPage() {
       primaryAction={{ label: "Open stress test", href: "/stress-test" }}
     >
       <section className="grid gap-6 xl:grid-cols-[0.9fr_1.1fr_0.85fr]">
-        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
+        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800">
+              <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800 dark:text-cyan-100">
                 Threads
               </p>
-              <p className="mt-2 text-xl font-semibold text-slate-950">Place-based conversations</p>
+              <p className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">Place-based conversations</p>
             </div>
-            <span className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-500">
+            <span className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-500 dark:border-white/10 dark:text-slate-300">
               {user ? "Signed in" : "Auth-ready"}
             </span>
           </div>
@@ -306,12 +313,12 @@ export default function CommunityPage() {
               value={threadSearch}
               onChange={(event) => setThreadSearch(event.target.value)}
               placeholder="Search place or thread"
-              className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+              className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100 dark:placeholder:text-slate-400"
             />
             <select
               value={category}
               onChange={(event) => setCategory(event.target.value)}
-              className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
+              className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100"
             >
               {categoryOptions.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -323,7 +330,7 @@ export default function CommunityPage() {
 
           <div className="mt-5 space-y-3">
             {isLoadingThreads ? (
-              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-300">
                 Loading community threads...
               </div>
             ) : threads.length ? (
@@ -336,58 +343,60 @@ export default function CommunityPage() {
                     type="button"
                     onClick={() => setSelectedThreadId(thread.id)}
                     className={`block w-full rounded-[1.5rem] border p-4 text-left ${
-                      active ? "border-cyan-200 bg-cyan-50" : "border-slate-200 bg-white"
+                      active
+                        ? "border-cyan-200 bg-cyan-50 dark:border-cyan-200/30 dark:bg-cyan-200/10"
+                        : "border-slate-200 bg-white dark:border-white/10 dark:bg-slate-950/50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3">
-                      <p className="font-semibold text-slate-950">{thread.title}</p>
-                      <span className="text-xs text-slate-500">
+                      <p className="font-semibold text-slate-950 dark:text-white">{thread.title}</p>
+                      <span className="text-xs text-slate-500 dark:text-slate-300">
                         {thread.messageCount} msg
                       </span>
                     </div>
-                    <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500">
+                    <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500 dark:text-slate-300">
                       {thread.placeLabel} · {thread.category}
                     </p>
-                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                    <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
                       {thread.latestMessagePreview || "No messages yet."}
                     </p>
-                    <p className="mt-2 text-xs text-slate-500">
+                    <p className="mt-2 text-xs text-slate-500 dark:text-slate-300">
                       Updated {formatRelativeDate(thread.latestMessageAt)}
                     </p>
                   </button>
                 );
               })
             ) : (
-              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-300">
                 No threads yet. Create the first traveler update for a place.
               </div>
             )}
           </div>
         </div>
 
-        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-white/10">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.22em] text-amber-700">
                 Messaging surface
               </p>
-              <p className="mt-2 text-xl font-semibold text-slate-950">
+              <p className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">
                 {selectedThread?.title || "Select a thread"}
               </p>
               {selectedThread ? (
-                <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500">
+                <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500 dark:text-slate-300">
                   {selectedThread.placeLabel} · {selectedThread.category}
                 </p>
               ) : null}
             </div>
-            <span className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-500">
+            <span className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-500 dark:border-white/10 dark:text-slate-300">
               {selectedThread ? `${selectedThread.messageCount} messages` : "No thread"}
             </span>
           </div>
 
           <div className="mt-5 space-y-4">
             {isLoadingMessages ? (
-              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-300">
                 Loading messages...
               </div>
             ) : selectedThread ? (
@@ -398,33 +407,35 @@ export default function CommunityPage() {
                   <div
                     key={message.id}
                     className={`rounded-[1.5rem] border p-4 ${
-                      isOwnMessage ? "border-cyan-200 bg-cyan-50" : "border-slate-200 bg-white"
+                      isOwnMessage
+                        ? "border-cyan-200 bg-cyan-50 dark:border-cyan-200/30 dark:bg-cyan-200/10"
+                        : "border-slate-200 bg-white dark:border-white/10 dark:bg-slate-950/50"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <p className="font-semibold text-slate-950">{message.author.name}</p>
-                        <p className="text-xs text-slate-500">
+                        <p className="font-semibold text-slate-950 dark:text-white">{message.author.name}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-300">
                           {isOwnMessage ? "You" : "Traveler"}
                         </p>
                       </div>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 dark:text-slate-300">
                         {formatRelativeDate(message.createdAt)}
                       </span>
                     </div>
-                    <p className="mt-3 text-sm leading-7 text-slate-700">{message.text}</p>
+                    <p className="mt-3 text-sm leading-7 text-slate-700 dark:text-slate-200">{message.text}</p>
                   </div>
                 );
               })
             ) : (
-              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500">
+              <div className="rounded-[1.5rem] border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-300">
                 Pick a thread from the left to read traveler updates.
               </div>
             )}
           </div>
 
-          <form onSubmit={handleSendMessage} className="mt-5 rounded-[1.5rem] border border-slate-200 bg-white p-4">
-            <p className="text-sm font-semibold text-slate-950">Message composer</p>
+          <form onSubmit={handleSendMessage} className="mt-5 rounded-[1.5rem] border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-slate-950/50">
+            <p className="text-sm font-semibold text-slate-950 dark:text-white">Message composer</p>
             <textarea
               value={messageInput}
               onChange={(event) => setMessageInput(event.target.value)}
@@ -435,7 +446,7 @@ export default function CommunityPage() {
                   : "Sign in to post traveler updates."
               }
               disabled={!user || !selectedThreadId}
-              className="mt-3 w-full rounded-[1.2rem] border border-slate-200 bg-slate-50 px-4 py-4 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70"
+              className="mt-3 w-full rounded-[1.2rem] border border-slate-200 bg-slate-50 px-4 py-4 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100 dark:placeholder:text-slate-400"
             />
             <div className="mt-4 flex flex-wrap gap-3">
               {user ? (
@@ -456,7 +467,7 @@ export default function CommunityPage() {
                   </a>
                   <a
                     href="/sign-up"
-                    className="rounded-full border border-slate-200 px-4 py-2 text-sm text-slate-700"
+                    className="rounded-full border border-slate-200 px-4 py-2 text-sm text-slate-700 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100"
                   >
                     Create account
                   </a>
@@ -469,9 +480,9 @@ export default function CommunityPage() {
         <div className="space-y-6">
           <form
             onSubmit={handleCreateThread}
-            className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)]"
+            className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]"
           >
-            <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800">
+            <p className="text-sm font-semibold uppercase tracking-[0.22em] text-cyan-800 dark:text-cyan-100">
               Start a new thread
             </p>
             <div className="mt-4 space-y-3">
@@ -480,20 +491,20 @@ export default function CommunityPage() {
                 onChange={(event) => setThreadTitle(event.target.value)}
                 placeholder="Thread title"
                 disabled={!user}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100 dark:placeholder:text-slate-400"
               />
               <input
                 value={placeLabel}
                 onChange={(event) => setPlaceLabel(event.target.value)}
                 placeholder="Place or hotel name"
                 disabled={!user}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100 dark:placeholder:text-slate-400"
               />
               <select
                 value={threadCategory}
                 onChange={(event) => setThreadCategory(event.target.value)}
                 disabled={!user}
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70"
+                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-white/10 dark:bg-slate-950/50 dark:text-slate-100"
               >
                 {categoryOptions
                   .filter((option) => option.id !== "all")
@@ -509,7 +520,7 @@ export default function CommunityPage() {
                 rows={5}
                 placeholder={user ? "Share the first useful update..." : "Sign in to create a thread."}
                 disabled={!user}
-                className="w-full rounded-[1.2rem] border border-slate-200 bg-slate-50 px-4 py-4 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70"
+                className="w-full rounded-[1.2rem] border border-slate-200 bg-slate-50 px-4 py-4 text-sm outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-70 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100 dark:placeholder:text-slate-400"
               />
             </div>
 
@@ -538,19 +549,22 @@ export default function CommunityPage() {
             </div>
           </form>
 
-          <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)]">
+          <div className="rounded-[2rem] border border-white/80 bg-white/85 p-5 shadow-[0_24px_70px_rgba(15,23,42,0.08)] dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(15,23,42,0.70),rgba(2,6,23,0.54))]">
             <p className="text-sm font-semibold uppercase tracking-[0.22em] text-amber-700">
               Community guidance
             </p>
             <div className="mt-4 space-y-3">
               {rightRail.map((item) => (
-                <div key={item.title} className="rounded-[1.4rem] border border-slate-200 bg-white p-4">
-                  <p className="font-semibold text-slate-950">{item.title}</p>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">{item.body}</p>
+                <div
+                  key={item.title}
+                  className="rounded-[1.4rem] border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-slate-950/50"
+                >
+                  <p className="font-semibold text-slate-950 dark:text-white">{item.title}</p>
+                  <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{item.body}</p>
                 </div>
               ))}
               {error ? (
-                <div className="rounded-[1.4rem] border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
+                <div className="rounded-[1.4rem] border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-400/30 dark:bg-rose-500/10 dark:text-rose-100">
                   {error}
                 </div>
               ) : null}
@@ -559,5 +573,27 @@ export default function CommunityPage() {
         </div>
       </section>
     </AppShell>
+  );
+}
+
+export default function CommunityPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell
+          eyebrow="Community and messaging"
+          title="Traveler Field Updates"
+          subtitle="Loading…"
+          secondaryAction={{ label: "Back to command center", href: "/command-center" }}
+          primaryAction={{ label: "Open stress test", href: "/stress-test" }}
+        >
+          <section className="mx-auto w-full max-w-6xl px-6 py-10 text-sm text-slate-500">
+            Loading community…
+          </section>
+        </AppShell>
+      }
+    >
+      <CommunityPageInner />
+    </Suspense>
   );
 }

@@ -1,3 +1,7 @@
+const { withTtlCache } = require("./ttl-cache");
+
+const ROUTE_PREVIEW_CACHE_TTL_MS = 3 * 60 * 1000;
+
 const MAPBOX_DIRECTIONS_URL = "https://api.mapbox.com/directions/v5/mapbox";
 
 const TRANSPORT_PROFILE_MAP = {
@@ -39,7 +43,7 @@ function summarizeRoute(route) {
   };
 }
 
-async function fetchRoutePreview({ origin, destination, transportMode }) {
+async function fetchRoutePreviewUncached({ origin, destination, transportMode }) {
   const token = process.env.MAPBOX_ACCESS_TOKEN;
 
   if (!token) {
@@ -91,6 +95,27 @@ async function fetchRoutePreview({ origin, destination, transportMode }) {
     alternateRoutes,
     waypoints: Array.isArray(data.waypoints) ? data.waypoints : [],
   };
+}
+
+async function fetchRoutePreview(args) {
+  const { origin, destination, transportMode } = args;
+  if (
+    !origin ||
+    typeof origin.latitude !== "number" ||
+    typeof origin.longitude !== "number" ||
+    !destination ||
+    typeof destination.latitude !== "number" ||
+    typeof destination.longitude !== "number"
+  ) {
+    return fetchRoutePreviewUncached(args);
+  }
+
+  const profile = getProfile(transportMode);
+  const cacheKey = `route:${profile}:${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}`;
+
+  return withTtlCache(cacheKey, ROUTE_PREVIEW_CACHE_TTL_MS, () =>
+    fetchRoutePreviewUncached(args),
+  );
 }
 
 module.exports = {

@@ -1,6 +1,12 @@
-const WEATHER_API_BASE_URL = "https://api.weatherapi.com/v1/forecast.json";
-const WEATHER_API_DOCS_URL = "https://www.weatherapi.com/docs/";
-const FREE_FORECAST_DAYS = 3;
+const { withTtlCache } = require("./ttl-cache");
+
+const WEATHER_SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** OpenWeatherMap 5 day / 3 hour forecast (free tier). */
+const OPENWEATHER_FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast";
+const OPENWEATHER_DOCS_URL = "https://openweathermap.org/api";
+/** Max days returned by the 5-day forecast API (3-hour steps). */
+const FREE_FORECAST_DAYS = 5;
 const MAPBOX_GEOCODING_URL = "https://api.mapbox.com/geocoding/v5/mapbox.places";
 
 const MAPBOX_PLACE_TYPES_TO_EXCLUDE = new Set([
@@ -85,8 +91,152 @@ function getForecastWindow(date) {
   };
 }
 
-function formatProviderDate(value) {
-  return value ? String(value).slice(0, 10) : null;
+/**
+ * OpenWeather returns UTC `dt`; `timezone` is city offset in seconds from UTC.
+ * Shifted epoch ms yields local wall-clock when read with getUTC* (OWM convention).
+ */
+function owmLocalDateString(dtUtcSeconds, timezoneSeconds) {
+  const ms = dtUtcSeconds * 1000 + timezoneSeconds * 1000;
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function owmLocalDateTimeString(dtUtcSeconds, timezoneSeconds) {
+  const ms = dtUtcSeconds * 1000 + timezoneSeconds * 1000;
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00`;
+}
+
+/** Local wall-clock hour (0–23) for OpenWeather `dt` + city timezone offset. */
+function owmLocalHour(dtUtcSeconds, timezoneSeconds) {
+  const ms = dtUtcSeconds * 1000 + timezoneSeconds * 1000;
+  return new Date(ms).getUTCHours();
+}
+
+function formatLocalTime12h(dtUtcSeconds, timezoneSeconds) {
+  const ms = dtUtcSeconds * 1000 + timezoneSeconds * 1000;
+  const d = new Date(ms);
+  let h = d.getUTCHours();
+  const m = d.getUTCMinutes();
+  const ampm = h >= 12 ? "PM" : "AM";
+  h = h % 12;
+  if (h === 0) {
+    h = 12;
+  }
+  return `${h}:${String(m).padStart(2, "0")} ${ampm}`;
+}
+
+/**
+ * Raw 5-day / 3-hour forecast for itinerary generation (same endpoint as snapshot).
+ * @param {number} lat
+ * @param {number} lon
+ */
+async function fetchOpenWeatherForecastRaw(lat, lon) {
+  const apiKey = process.env.OPENWEATHERMAP_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "OPENWEATHERMAP_API_KEY is missing. Add it to the backend environment before using live weather.",
+    );
+  }
+
+  const baseUrl = new URL(OPENWEATHER_FORECAST_URL);
+  baseUrl.searchParams.set("lat", String(lat));
+  baseUrl.searchParams.set("lon", String(lon));
+  baseUrl.searchParams.set("appid", apiKey);
+  baseUrl.searchParams.set("units", "metric");
+
+  const response = await fetch(baseUrl, {
+    headers: {
+      "User-Agent": "RambleMVP/1.0",
+    },
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const msg = data?.message || data?.cod || response.status;
+    throw new Error(`OpenWeatherMap responded with ${response.status}: ${msg}`);
+  }
+
+  const list = Array.isArray(data.list) ? data.list : [];
+  const city = data.city || {};
+  const timezoneSeconds = typeof city.timezone === "number" ? city.timezone : 0;
+
+  if (!list.length) {
+    throw new Error("OpenWeatherMap did not return forecast data.");
+  }
+
+  return { list, city, timezoneSeconds };
+}
+
+function pickBestOutdoorWindowHint(dayItems, timezoneSeconds) {
+  if (!dayItems?.length) {
+    return "Daylight hours (verify live conditions)";
+  }
+  let best = null;
+  let bestPop = 2;
+  for (const entry of dayItems) {
+    if (!entry.dt) {
+      continue;
+    }
+    const hour = owmLocalHour(entry.dt, timezoneSeconds);
+    if (hour < 6 || hour > 18) {
+      continue;
+    }
+    const pop = typeof entry.pop === "number" ? entry.pop : 0;
+    if (best === null || pop < bestPop) {
+      bestPop = pop;
+      best = entry;
+    }
+  }
+  if (!best) {
+    return "Morning to afternoon (verify live conditions)";
+  }
+  return `~${formatLocalTime12h(best.dt, timezoneSeconds)} local (lower precipitation risk in forecast)`;
+}
+
+/**
+ * One row per calendar day in the forecast window, sorted by date, with aggregates + outdoor hint.
+ * @param {unknown[]} list
+ * @param {number} timezoneSeconds
+ */
+function buildDailyForecastSummaries(list, timezoneSeconds) {
+  const byLocalDate = new Map();
+  for (const item of list) {
+    if (!item.dt) {
+      continue;
+    }
+    const dateKey = owmLocalDateString(item.dt, timezoneSeconds);
+    if (!byLocalDate.has(dateKey)) {
+      byLocalDate.set(dateKey, []);
+    }
+    byLocalDate.get(dateKey).push(item);
+  }
+
+  const dates = [...byLocalDate.keys()].sort();
+  return dates.map((date) => {
+    const items = byLocalDate.get(date) || [];
+    const agg = aggregateOwmDay(items, timezoneSeconds);
+    return {
+      date,
+      conditionLabel: agg.conditionLabel,
+      temperatureMin: agg.temperatureMin,
+      temperatureMax: agg.temperatureMax,
+      precipitationProbabilityMax: agg.precipitationProbabilityMax,
+      precipitationSumMm: agg.precipitationSum,
+      windSpeedMaxKph: agg.windSpeedMax,
+      chanceOfSnow: agg.chanceOfSnow,
+      bestOutdoorWindowHint: pickBestOutdoorWindowHint(items, timezoneSeconds),
+    };
+  });
 }
 
 function scoreSuggestion(entry, query) {
@@ -439,18 +589,84 @@ async function fetchWeatherSnapshot(region, travelDate) {
   throw new Error("Destination is required for weather lookup.");
 }
 
-async function fetchWeatherSnapshotForDestination({
+function aggregateOwmDay(items, timezoneSeconds) {
+  let tempMax = -Infinity;
+  let tempMin = Infinity;
+  let windMaxKph = 0;
+  let precipSumMm = 0;
+  let popMax = 0;
+  let snowPopMax = 0;
+
+  for (const item of items) {
+    const main = item.main || {};
+    if (typeof main.temp_max === "number") {
+      tempMax = Math.max(tempMax, main.temp_max);
+    }
+    if (typeof main.temp_min === "number") {
+      tempMin = Math.min(tempMin, main.temp_min);
+    }
+    if (typeof main.temp === "number") {
+      tempMax = Math.max(tempMax, main.temp);
+      tempMin = Math.min(tempMin, main.temp);
+    }
+    const windMs = item.wind?.speed;
+    if (typeof windMs === "number") {
+      windMaxKph = Math.max(windMaxKph, windMs * 3.6);
+    }
+    const rain3h = item.rain?.["3h"];
+    const snow3h = item.snow?.["3h"];
+    if (typeof rain3h === "number") {
+      precipSumMm += rain3h;
+    }
+    if (typeof snow3h === "number") {
+      precipSumMm += snow3h;
+    }
+    const pop = typeof item.pop === "number" ? item.pop : 0;
+    popMax = Math.max(popMax, pop);
+    const w = item.weather?.[0];
+    if (w?.main === "Snow" || (snow3h && snow3h > 0)) {
+      snowPopMax = Math.max(snowPopMax, pop);
+    }
+  }
+
+  if (!Number.isFinite(tempMax)) {
+    tempMax = null;
+  }
+  if (!Number.isFinite(tempMin)) {
+    tempMin = null;
+  }
+
+  const midday = items[Math.floor(items.length / 2)] || items[0];
+  const rawCondition =
+    midday?.weather?.[0]?.description ||
+    items[0]?.weather?.[0]?.description ||
+    "Variable conditions";
+  const conditionLabel =
+    rawCondition.charAt(0).toUpperCase() + rawCondition.slice(1);
+
+  return {
+    temperatureMax: tempMax,
+    temperatureMin: tempMin,
+    precipitationSum: precipSumMm > 0 ? precipSumMm : null,
+    precipitationProbabilityMax: Math.round(popMax * 100),
+    chanceOfSnow: Math.round(snowPopMax * 100),
+    windSpeedMax: windMaxKph > 0 ? windMaxKph : null,
+    conditionLabel,
+  };
+}
+
+async function fetchWeatherSnapshotForDestinationUncached({
   destination,
   region,
   travelDate,
   selectedDestination,
 }) {
-  const apiKey = process.env.WEATHERAPI_API_KEY;
+  const apiKey = process.env.OPENWEATHERMAP_API_KEY;
   const requestedDate = normalizeTravelDate(travelDate);
 
   if (!apiKey) {
     throw new Error(
-      "WEATHERAPI_API_KEY is missing. Add it to the backend environment before using live weather.",
+      "OPENWEATHERMAP_API_KEY is missing. Add it to the backend environment before using live weather.",
     );
   }
 
@@ -464,14 +680,15 @@ async function fetchWeatherSnapshotForDestination({
     );
   }
 
+  const lat = selectedDestination.latitude;
+  const lon = selectedDestination.longitude;
   const query = buildResolvedQuery(destination, selectedDestination, region);
-  const baseUrl = new URL(WEATHER_API_BASE_URL);
 
-  baseUrl.searchParams.set("key", apiKey);
-  baseUrl.searchParams.set("q", query);
-  baseUrl.searchParams.set("days", String(FREE_FORECAST_DAYS));
-  baseUrl.searchParams.set("aqi", "no");
-  baseUrl.searchParams.set("alerts", "no");
+  const baseUrl = new URL(OPENWEATHER_FORECAST_URL);
+  baseUrl.searchParams.set("lat", String(lat));
+  baseUrl.searchParams.set("lon", String(lon));
+  baseUrl.searchParams.set("appid", apiKey);
+  baseUrl.searchParams.set("units", "metric");
 
   const response = await fetch(baseUrl, {
     headers: {
@@ -479,40 +696,57 @@ async function fetchWeatherSnapshotForDestination({
     },
   });
 
+  const data = await response.json().catch(() => ({}));
+
   if (!response.ok) {
-    throw new Error(`WeatherAPI responded with ${response.status}.`);
+    const msg = data?.message || data?.cod || response.status;
+    throw new Error(`OpenWeatherMap responded with ${response.status}: ${msg}`);
   }
 
-  const data = await response.json();
-  if (data.error) {
-    throw new Error(data.error.message || "WeatherAPI returned an error.");
+  const list = Array.isArray(data.list) ? data.list : [];
+  const city = data.city || {};
+  const timezoneSeconds = typeof city.timezone === "number" ? city.timezone : 0;
+
+  if (!list.length) {
+    throw new Error("OpenWeatherMap did not return a usable forecast window.");
   }
 
-  const forecastDays = data.forecast?.forecastday || [];
-  const location = data.location;
-
-  if (!forecastDays.length || !location) {
-    throw new Error("WeatherAPI did not return a usable forecast window.");
+  const byLocalDate = new Map();
+  for (const item of list) {
+    if (!item.dt) {
+      continue;
+    }
+    const dateKey = owmLocalDateString(item.dt, timezoneSeconds);
+    if (!byLocalDate.has(dateKey)) {
+      byLocalDate.set(dateKey, []);
+    }
+    byLocalDate.get(dateKey).push(item);
   }
 
-  const availableDates = forecastDays
-    .map((entry) => formatProviderDate(entry.date))
-    .filter(Boolean);
-  const selectedForecast =
-    forecastDays.find((entry) => formatProviderDate(entry.date) === requestedDate) ||
-    forecastDays[0];
-  const day = selectedForecast?.day;
-  const selectedDate = formatProviderDate(selectedForecast?.date);
-  const hourlyForecast = selectedForecast?.hour || [];
+  const availableDates = [...byLocalDate.keys()].sort();
+  let selectedDate =
+    availableDates.find((d) => d === requestedDate) || availableDates[0];
+  if (!selectedDate) {
+    throw new Error("OpenWeatherMap did not return a usable daily forecast entry.");
+  }
 
-  if (!day || !selectedDate) {
-    throw new Error("WeatherAPI did not return a usable daily forecast entry.");
+  const dayItems = byLocalDate.get(selectedDate) || [];
+  if (!dayItems.length) {
+    throw new Error("OpenWeatherMap did not return forecast entries for the selected day.");
   }
 
   const exactDateMatch = selectedDate === requestedDate;
   const dateNotice = exactDateMatch
     ? null
-    : `Extended forecast unavailable. Focusing on immediate 48-hour real-time pivots using ${selectedDate}.`;
+    : `Extended forecast beyond ${FREE_FORECAST_DAYS} days is not available on this API tier. Using ${selectedDate} for the closest window.`;
+
+  const agg = aggregateOwmDay(dayItems, timezoneSeconds);
+
+  const locationForLabel = {
+    name: city.name || selectedDestination.name || destination,
+    region: selectedDestination.region || inferRegionFromDisplayName(selectedDestination.label || ""),
+    country: city.country || selectedDestination.country || "",
+  };
 
   const snapshot = {
     destination,
@@ -522,38 +756,72 @@ async function fetchWeatherSnapshotForDestination({
     exactDateMatch,
     dateNotice,
     availableDates,
-    locationLabel: buildLocationLabel(location, selectedDestination, destination, region),
+    locationLabel: buildLocationLabel(
+      locationForLabel,
+      selectedDestination,
+      destination,
+      region,
+    ),
     resolvedQuery: query,
-    latitude: location.lat,
-    longitude: location.lon,
-    conditionLabel: day.condition?.text || "Variable conditions",
-    temperatureMax: day.maxtemp_c ?? null,
-    temperatureMin: day.mintemp_c ?? null,
-    precipitationSum: day.totalprecip_mm ?? null,
-    precipitationProbabilityMax: day.daily_chance_of_rain
-      ? Number(day.daily_chance_of_rain)
-      : 0,
-    chanceOfSnow: day.daily_chance_of_snow ? Number(day.daily_chance_of_snow) : 0,
-    windSpeedMax: day.maxwind_kph ?? null,
-    sourceUrl: WEATHER_API_DOCS_URL,
-    provider: "WeatherAPI",
+    latitude: typeof city.coord?.lat === "number" ? city.coord.lat : lat,
+    longitude: typeof city.coord?.lon === "number" ? city.coord.lon : lon,
+    conditionLabel: agg.conditionLabel,
+    temperatureMax: agg.temperatureMax,
+    temperatureMin: agg.temperatureMin,
+    precipitationSum: agg.precipitationSum,
+    precipitationProbabilityMax: agg.precipitationProbabilityMax,
+    chanceOfSnow: agg.chanceOfSnow,
+    windSpeedMax: agg.windSpeedMax,
+    sourceUrl: OPENWEATHER_DOCS_URL,
+    provider: "OpenWeatherMap",
     planMode: "free-tier-safe",
     forecastWindowDays: FREE_FORECAST_DAYS,
-    hourly: hourlyForecast.map((entry) => ({
-      time: entry.time,
-      temperature: entry.temp_c,
-      conditionLabel: entry.condition?.text || "Variable conditions",
-      chanceOfRain: entry.chance_of_rain ? Number(entry.chance_of_rain) : 0,
-      chanceOfSnow: entry.chance_of_snow ? Number(entry.chance_of_snow) : 0,
-      windSpeed: entry.wind_kph,
-      precipitationMm: entry.precip_mm,
-    })),
+    hourly: dayItems.map((entry) => {
+      const rain3h = entry.rain?.["3h"];
+      const snow3h = entry.snow?.["3h"];
+      const pop = typeof entry.pop === "number" ? entry.pop : 0;
+      const w = entry.weather?.[0];
+      const isSnow = w?.main === "Snow" || (snow3h && snow3h > 0);
+      const rawDesc = w?.description || "Variable conditions";
+      return {
+        time: owmLocalDateTimeString(entry.dt, timezoneSeconds),
+        temperature: entry.main?.temp ?? null,
+        conditionLabel: rawDesc.charAt(0).toUpperCase() + rawDesc.slice(1),
+        chanceOfRain: Math.round(pop * 100),
+        chanceOfSnow: isSnow ? Math.round(pop * 100) : 0,
+        windSpeed:
+          typeof entry.wind?.speed === "number" ? entry.wind.speed * 3.6 : null,
+        precipitationMm:
+          (typeof rain3h === "number" ? rain3h : 0) +
+          (typeof snow3h === "number" ? snow3h : 0),
+      };
+    }),
   };
 
   return {
     ...snapshot,
     risk: assessWeatherRisk(snapshot),
   };
+}
+
+async function fetchWeatherSnapshotForDestination(args) {
+  const { destination, region, travelDate, selectedDestination } = args;
+  const requestedDate = normalizeTravelDate(travelDate);
+  const lat =
+    selectedDestination && typeof selectedDestination.latitude === "number"
+      ? selectedDestination.latitude
+      : "na";
+  const lon =
+    selectedDestination && typeof selectedDestination.longitude === "number"
+      ? selectedDestination.longitude
+      : "na";
+  const destKey = String(destination || "").slice(0, 96);
+  const regionKey = String(region || "").slice(0, 48);
+  const cacheKey = `weather:${requestedDate}:${lat}:${lon}:${destKey}:${regionKey}`;
+
+  return withTtlCache(cacheKey, WEATHER_SNAPSHOT_CACHE_TTL_MS, () =>
+    fetchWeatherSnapshotForDestinationUncached(args),
+  );
 }
 
 async function searchPakistanDestinations(query, region) {
@@ -635,4 +903,6 @@ module.exports = {
   getHourlyWeatherForTime,
   searchPakistanDestinations,
   reverseGeocodePakistanLocation,
+  fetchOpenWeatherForecastRaw,
+  buildDailyForecastSummaries,
 };
